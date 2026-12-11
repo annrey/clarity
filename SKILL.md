@@ -3,7 +3,7 @@ name: clarity
 description: "Draft, rewrite, or review reader-facing prose so it is specific, useful, and recognizably the author's without inventing facts or performing humanness. Use for essays, articles, newsletters, documentation, talks, launch copy, and other important prose that feels generic, hollow, or AI-shaped. Supports co-write, rewrite, review, and lint modes."
 license: MIT
 metadata:
-  version: "0.2.1"
+  version: "0.2.2"
 ---
 
 # Clarity
@@ -67,6 +67,19 @@ These apply in every mode.
 6. **Make the least invasive change that solves the request.** A polish does not authorize a new
    argument. A shortening does not authorize removing conditions. A review does not authorize a
    rewrite.
+
+## Chinese
+
+Chinese prose is not English with the spaces removed. Count length in characters (字).
+Split sentences on `。！？`, and keep characters unspaced. Do not apply English syllable
+grades, word-boundary tells, or a "missing space" diagnosis.
+
+Dictionary segmentation is only for word-level rhythm and repetition. A segmented word
+is a hypothesis about the token, not a correction to the author's spelling.
+
+Model-shaped Chinese often reaches for 值得注意的是, 综上所述, 不仅仅是…更是, and stack
+words such as 赋能, 抓手, and 闭环. Treat those the way you treat an English
+"it's worth noting": a prompt to read the sentence, not a verdict or a required swap.
 
 ## Establish the job of the piece
 
@@ -149,7 +162,8 @@ python3 scripts/prose_stats.py /tmp/clarity-draft.txt
 ```
 
 Treat every hit as a prompt to read the passage in context. Do not optimize a composite or alter
-good prose merely to satisfy a count.
+good prose merely to satisfy a count. For Chinese prose, the script counts characters (字) and
+dictionary-segmented words, and it splits sentences on `。！？` as well as `.!?`.
 
 ## Final check
 

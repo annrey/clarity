@@ -1,3 +1,17 @@
+import {
+  findTerms,
+  hanCount,
+  hasTerm,
+  inspect,
+  sentenceContaining,
+  ZH_ENDINGS,
+  ZH_EXTREMES,
+  ZH_IMPORTANCE,
+  ZH_MECHANISM,
+  ZH_OPENINGS,
+  ZH_VAGUE,
+} from "./zh.js";
+
 // A small, medium-aware review layer distilled from the Clarity writing skill.
 // Unlike the AI-tell highlighter, these checks do not claim to measure
 // authorship or collapse writing quality into a score. They surface observable
@@ -96,20 +110,27 @@ const CLAUDE_CLUSTER_RE = new RegExp(
   "giu",
 );
 
-function wordCount(text) {
-  return (text.match(/[\p{L}\p{N}'’–-]+/gu) || []).length;
-}
-
 function matches(re, text) {
   re.lastIndex = 0;
   return [...text.matchAll(re)].map((m) => m[0]);
 }
 
-function sentenceContaining(text, index) {
-  const left = Math.max(text.lastIndexOf(".", index - 1), text.lastIndexOf("!", index - 1), text.lastIndexOf("?", index - 1), text.lastIndexOf("\n", index - 1));
-  const tails = [text.indexOf(".", index), text.indexOf("!", index), text.indexOf("?", index), text.indexOf("\n", index)].filter((n) => n >= 0);
-  const right = tails.length ? Math.min(...tails) + 1 : text.length;
-  return text.slice(left + 1, right).trim();
+function stockOpening(text, script) {
+  const trimmed = text.trim();
+  const english = trimmed.slice(0, 500).match(GENERIC_OPENING_RE)?.[0];
+  const zhWindow = trimmed.slice(0, script === "zh" ? 80 : 160);
+  const chinese = hanCount(zhWindow) >= 6 ? findTerms(zhWindow, ZH_OPENINGS)[0]?.text : undefined;
+  if (script === "zh") return chinese || english;
+  return english || chinese;
+}
+
+function stockEnding(text, script) {
+  const trimmed = text.trim();
+  const english = trimmed.slice(-500).match(GENERIC_ENDING_RE)?.[0];
+  const zhWindow = trimmed.slice(-(script === "zh" ? 80 : 160));
+  const chinese = hanCount(zhWindow) >= 4 ? findTerms(zhWindow, ZH_ENDINGS)[0]?.text : undefined;
+  if (script === "zh") return chinese || english;
+  return english || chinese;
 }
 
 function importanceWithoutMechanism(text) {
@@ -118,12 +139,16 @@ function importanceWithoutMechanism(text) {
   let m;
   while ((m = IMPORTANCE_RE.exec(text)) !== null) {
     const sentence = sentenceContaining(text, m.index);
-    if (!MECHANISM_RE.test(sentence)) out.push(sentence || m[0]);
+    if (!MECHANISM_RE.test(sentence) && !hasTerm(sentence, ZH_MECHANISM)) out.push(sentence || m[0]);
+  }
+  for (const hit of findTerms(text, ZH_IMPORTANCE)) {
+    const sentence = sentenceContaining(text, hit.start);
+    if (!MECHANISM_RE.test(sentence) && !hasTerm(sentence, ZH_MECHANISM)) out.push(sentence || hit.text);
   }
   return [...new Set(out)];
 }
 
-function claudeCluster(text, words) {
+function claudeCluster(text, words, unit = "words") {
   const found = matches(CLAUDE_CLUSTER_RE, text).map((s) => s.toLowerCase());
   const distinct = [...new Set(found)];
   const active = words >= 150 && distinct.length >= 4;
@@ -132,7 +157,7 @@ function claudeCluster(text, words) {
     count: found.length,
     distinct,
     detail: words < 150
-      ? "Need at least 150 words before this corpus signal is useful."
+      ? `Need at least 150 ${unit} before this corpus signal is useful.`
       : active
         ? `${distinct.length} supplied Claude-frequency terms cluster here: ${distinct.slice(0, 8).join(", ")}. This is experimental, topic-sensitive, and not evidence of authorship.`
         : "No meaningful cluster from the supplied Claude-frequency vocabulary. Individual matches are intentionally ignored.",
@@ -142,8 +167,10 @@ function claudeCluster(text, words) {
 export function analyzeClarity(text, { medium = "essay" } = {}) {
   text = text || "";
   const profile = MEDIUMS[medium] || MEDIUMS.essay;
-  const words = wordCount(text);
-  if (!words) return { medium: MEDIUMS[medium] ? medium : "essay", profile, checks: [], summary: { issues: 0, reviews: 0 }, claudeSignal: claudeCluster(text, words) };
+  const textProfile = inspect(text);
+  const words = textProfile.measure;
+  const unit = textProfile.script === "zh" ? "segmented words" : "words";
+  if (!words) return { medium: MEDIUMS[medium] ? medium : "essay", profile, checks: [], summary: { issues: 0, reviews: 0 }, claudeSignal: claudeCluster(text, words, unit) };
 
   const checks = [];
   const add = (id, title, status, detail, evidence = []) => checks.push({ id, title, status, detail, evidence });
@@ -156,7 +183,7 @@ export function analyzeClarity(text, { medium = "essay" } = {}) {
     `${profile.opening} Check that the intended reader can tell what to understand, feel, decide, or do.`,
   );
 
-  const vague = matches(VAGUE_ATTRIBUTION_RE, text);
+  const vague = [...matches(VAGUE_ATTRIBUTION_RE, text), ...findTerms(text, ZH_VAGUE).map((hit) => hit.text)];
   add(
     "sources",
     "Source fidelity",
@@ -178,7 +205,7 @@ export function analyzeClarity(text, { medium = "essay" } = {}) {
     unsupported,
   );
 
-  const extremes = matches(EXTREME_RE, text);
+  const extremes = [...matches(EXTREME_RE, text), ...findTerms(text, ZH_EXTREMES).map((hit) => hit.text)];
   if (extremes.length) {
     add(
       "extremes",
@@ -189,7 +216,7 @@ export function analyzeClarity(text, { medium = "essay" } = {}) {
     );
   }
 
-  const opening = text.trim().slice(0, 500).match(GENERIC_OPENING_RE)?.[0];
+  const opening = stockOpening(text, textProfile.script);
   add(
     "opening",
     "Opening",
@@ -208,8 +235,7 @@ export function analyzeClarity(text, { medium = "essay" } = {}) {
       : "Add more developed paragraphs before judging the argument or narrative arc.",
   );
 
-  const endingText = text.trim().slice(-500);
-  const ending = endingText.match(GENERIC_ENDING_RE)?.[0];
+  const ending = stockEnding(text, textProfile.script);
   add(
     "ending",
     "Ending",
@@ -223,7 +249,7 @@ export function analyzeClarity(text, { medium = "essay" } = {}) {
     add("readaloud", "Read aloud", "review", "Read the opening, transitions, and ending aloud. Fix accidental friction; keep deliberate rhythm and emphasis.");
   }
 
-  const claudeSignal = claudeCluster(text, words);
+  const claudeSignal = claudeCluster(text, words, unit);
   if (claudeSignal.active) {
     add("claude-cluster", "Claude vocabulary cluster", "review", claudeSignal.detail, claudeSignal.distinct);
   }

@@ -32,6 +32,7 @@ in Claude Code and Codex.
 
 Prefer working in the browser? The [Clarity Writing Editor](https://clarity.addy.ie/app/)
 reviews AI writing tells, readability, and the broader Clarity questions without uploading your draft.
+Chinese drafts are counted in characters and split on 。！？, so a paragraph is not treated as one long English word.
 
 ## On writing that earns its reader
 
