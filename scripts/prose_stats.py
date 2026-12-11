@@ -23,6 +23,8 @@ import re
 import statistics
 import sys
 
+from zh_text import detect_script, han_count, lexicon, segment_words
+
 # ---------------------------------------------------------------- lexicons
 # Time-dated search lexicons. These drift with language and model generations; an
 # absence is not a pass, and a match is not a defect without context.
@@ -135,7 +137,13 @@ CHATBOT = [
     "as of my last", "based on available information",
 ]
 
-SENT_RE = re.compile(r'[^.!?]*[.!?]+["\')\]]?|\S[^.!?]*$', re.S)
+SENT_RE = re.compile(r'[^.!?。！？]*[.!?。！？]+["\')\]]?|\S[^.!?。！？]*$', re.S)
+ZH_CONTRASTIVE = [
+    re.compile(r"不仅仅是[^。！？\n]{0,40}更是"),
+    re.compile(r"不只是[^。！？\n]{0,40}(?:而是|更是)"),
+    re.compile(r"不是[^。！？\n]{0,30}，\s*而是"),
+]
+CONTRASTIVE.extend(ZH_CONTRASTIVE)
 WORD_RE = re.compile(r"[A-Za-z][A-Za-z'-]*")
 DASH_RE = re.compile(r"—|–|(?<=\s)--(?=\s)|(?<=\s)-(?=\s)")
 NUM_RE = re.compile(r"\b\d[\d,.]*\b|\b\d+%")
@@ -203,7 +211,99 @@ def count_anchors(text, sents):
     return anchors
 
 
+def analyze_chinese(text, profile):
+    """Measure a Chinese draft in characters and segmented words."""
+    sents = sentences(text)
+    paras = paragraphs(text)
+    cjk = segment_words(text)
+    n_words = len(cjk) or 1
+    tells = lexicon()["tells"]
+    transitions = set(tells["transitions"])
+    sent_lens = [han_count(sentence) for sentence in sents]
+    body_lens = [n for n in sent_lens if n >= 16]
+    short_lens = [n for n in sent_lens if 0 < n < 16]
+
+    def count_terms(terms):
+        return sum(text.count(term) for term in terms)
+
+    n_hedge = count_terms(tells["hedges"])
+    n_boost = count_terms(tells["boosters"])
+    signpost_openers = []
+    for sentence in sents:
+        tokens = segment_words(sentence)
+        if tokens and tokens[0] in transitions:
+            signpost_openers.append(sentence[:90])
+
+    dashes = DASH_RE.findall(text)
+    dash_clusters = [sentence[:110] for sentence in sents if len(DASH_RE.findall(sentence)) >= 2]
+    anchors = len(NUM_RE.findall(text)) + len(QUOTE_RE.findall(text))
+    return {
+        "size": {
+            "words": len(cjk),
+            "han_chars": profile["han_chars"],
+            "script": "zh",
+            "sentences": len(sents),
+            "paragraphs": len(paras),
+        },
+        "cadence": {
+            "body_sentence_cv": round(cv(body_lens), 3),
+            "all_sentence_cv": round(cv(sent_lens), 3),
+            "cadence_masking": round(len(short_lens) / len(sent_lens), 3) if sent_lens else 0.0,
+            "paragraph_word_cv": round(cv([han_count(para) for para in paras]), 3),
+            "mean_body_sentence_words": round(statistics.mean(body_lens), 1) if body_lens else 0.0,
+        },
+        "density": {
+            "hedge_booster_per_100": round((n_hedge + n_boost) / n_words * 100, 2),
+            "hedge_per_100": round(n_hedge / n_words * 100, 2),
+            "booster_per_100": round(n_boost / n_words * 100, 2),
+            "anchors_per_100": round(anchors / n_words * 100, 2),
+            "signpost_opener_share": round(len(signpost_openers) / len(sents), 3) if sents else 0.0,
+        },
+        "high_signal_clusters": {
+            "hedge_booster_same_sentence": [
+                sentence[:110]
+                for sentence in sents
+                if any(term in sentence for term in tells["hedges"])
+                and any(term in sentence for term in tells["boosters"])
+            ],
+            "participial_openers": [],
+            "contrastive_pivots": regex_hits(text, ZH_CONTRASTIVE),
+        },
+        "look_here": {
+            "triads": [],
+            "copula_displacement": [],
+            "false_agency": [],
+            "signpost_openers": signpost_openers[:25],
+            "dash_count": len(dashes),
+            "multi_dash_sentences": dash_clusters,
+            "overloaded_sentences": [
+                f"({n}字) {sentence[:96]}"
+                for sentence, n in sorted(
+                    ((sentence, han_count(sentence)) for sentence in sents),
+                    key=lambda item: -item[1],
+                )
+                if n > 60
+            ],
+            "stock_openers": phrase_hits(text, list(tells["openings"])),
+            "stock_closers": phrase_hits(text, list(tells["endings"])),
+            "model_lexis": phrase_hits(text, list(tells["phrases"]) + list(tells["words"])),
+            "chatbot_residue": phrase_hits(
+                text,
+                [
+                    "希望这对你有所帮助",
+                    "希望这对你有帮助",
+                    "作为一个人工智能",
+                    "作为一个大语言模型",
+                ],
+            ),
+        },
+    }
+
+
 def analyze(text):
+    profile = detect_script(text)
+    if profile["script"] == "zh":
+        return analyze_chinese(text, profile)
     sents = sentences(text)
     paras = paragraphs(text)
     words = WORD_RE.findall(text)
@@ -239,7 +339,7 @@ def analyze(text):
 
     anchors = count_anchors(text, sents)
 
-    return {
+    stats = {
         "size": {
             "words": len(words),
             "sentences": len(sents),
@@ -280,25 +380,51 @@ def analyze(text):
                 sorted(((t, len(WORD_RE.findall(t))) for t in sents),
                        key=lambda x: -x[1]) if n > 40
             ],
-            "stock_openers": phrase_hits(text, OPENER_PHRASES),
-            "stock_closers": phrase_hits(text, CLOSERS),
-            "model_lexis": phrase_hits(text, LEXIS),
-            "chatbot_residue": phrase_hits(text, CHATBOT),
+            "stock_openers": phrase_hits(text, OPENER_PHRASES + list(lexicon()["tells"]["openings"])),
+            "stock_closers": phrase_hits(text, CLOSERS + list(lexicon()["tells"]["endings"])),
+            "model_lexis": phrase_hits(text, LEXIS + list(lexicon()["tells"]["phrases"]) + list(lexicon()["tells"]["words"])),
+            "chatbot_residue": phrase_hits(text, CHATBOT + [
+                "希望这对你有所帮助",
+                "希望这对你有帮助",
+                "作为一个人工智能",
+                "作为一个大语言模型",
+            ]),
         },
     }
+    if profile["script"] == "mixed":
+        stats["size"]["script"] = "mixed"
+        stats["size"]["han_chars"] = profile["han_chars"]
+        stats["size"]["cjk_words"] = profile["cjk_words"]
+    return stats
 
 
 def report(stats):
     lines = []
     s = stats["size"]
-    lines.append(
-        f"{s['words']} words, {s['sentences']} sentences, {s['paragraphs']} paragraphs"
-    )
-    if s["words"] < 400:
+    script = s.get("script", "en")
+    if script == "zh":
         lines.append(
-            "  note: under 400 words. Cadence and density figures are unstable at this "
-            "length, and so is any judgement made from a short excerpt."
+            f"{s['han_chars']} 字, {s['words']} 词, {s['sentences']} sentences, {s['paragraphs']} paragraphs"
         )
+        if s["han_chars"] < 400:
+            lines.append(
+                "  note: under 400 characters. Cadence and density figures are unstable at this "
+                "length, and so is any judgement made from a short excerpt."
+            )
+    else:
+        lines.append(
+            f"{s['words']} words, {s['sentences']} sentences, {s['paragraphs']} paragraphs"
+        )
+        if script == "mixed":
+            lines.append(
+                f"  also {s.get('han_chars', 0)} Chinese characters "
+                f"and {s.get('cjk_words', 0)} segmented words."
+            )
+        if s["words"] < 400:
+            lines.append(
+                "  note: under 400 words. Cadence and density figures are unstable at this "
+                "length, and so is any judgement made from a short excerpt."
+            )
     lines.append("")
     lines.append("MEASUREMENTS (descriptive, not targets)")
     lines.append(f"  body_sentence_cv           {stats['cadence']['body_sentence_cv']}")
@@ -309,6 +435,9 @@ def report(stats):
     lines.append(
         f"  signpost_opener_share      {stats['density']['signpost_opener_share']}"
     )
+    if script == "zh":
+        lines.append("  Chinese drafts: body_sentence_cv uses characters per sentence, density uses segmented words.")
+        lines.append("  anchors_per_100 counts numerals and quotations. Chinese names are not inferred.")
     lines.append("  Compare versions of the same piece; do not compare a draft to a universal norm.")
     if stats["cadence"]["cadence_masking"] > 0.15:
         lines.append(

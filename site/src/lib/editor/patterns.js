@@ -1,3 +1,20 @@
+import {
+  cjkNgrams,
+  findTerms,
+  hanCount,
+  hanSentenceLevel,
+  inspect,
+  readingTimeSec,
+  splitSentences,
+  ZH_COMPLEX,
+  ZH_PHRASES,
+  ZH_STRUCTURES,
+  ZH_TRANSITIONS,
+  ZH_WEAKENERS,
+  ZH_WORDS,
+  zhReadability,
+} from "./zh.js";
+
 // Detection engine for AI writing tells + Hemingway-style readability.
 // Pure functions, no DOM. analyze(text) -> { marks, stats, sentences }.
 //
@@ -346,18 +363,6 @@ function countSyllables(word) {
   return m ? m.length : 1;
 }
 
-function splitSentences(text) {
-  const out = [];
-  const re = /[^.!?]*[.!?]+[\])'"”’]*\s*|[^.!?]+$/g;
-  let m;
-  while ((m = re.exec(text)) !== null) {
-    const raw = m[0];
-    if (!raw.trim()) continue;
-    out.push({ start: m.index, end: m.index + raw.length, text: raw });
-  }
-  return out;
-}
-
 // Hemingway-style per-sentence difficulty via Automated Readability Index.
 function sentenceLevel(text) {
   const words = (text.match(/[\p{L}\p{N}'’-]+/gu) || []).length;
@@ -433,17 +438,26 @@ function repeatedTrigramRate(tokens) {
 
 // Build the document-level signal list with human-readable verdicts. Thresholds
 // are heuristic, chosen to lean conservative (avoid false "ai" calls).
-function statisticalSignals(sentences, wordTokens) {
+function statisticalSignals(sentences, wordTokens, script = "en", sourceText = "") {
   const signals = [];
   const na = (key, label, detail) =>
     signals.push({ key, label, verdict: "na", display: "-", detail });
+  const lengthCounts = script === "zh"
+    ? sentences.map((sentence) => hanCount(sentence.text)).filter((count) => count > 0)
+    : sentenceWordCounts(sentences);
+  const diversityTokens = script === "zh" ? cjkNgrams(sourceText, 2) : wordTokens;
+  const repetitionTokens = script === "zh" ? cjkNgrams(sourceText, 1) : wordTokens;
 
   // 1. Sentence-length variation (burstiness).
-  const b = burstiness(sentenceWordCounts(sentences));
+  const b = burstiness(lengthCounts);
   if (b == null) {
     na("burstiness", "Sentence-length variation", "Need ≥ 5 sentences to judge rhythm.");
   } else {
-    const verdict = b < 0.35 ? "high" : b < 0.5 ? "review" : "low";
+    // Character counts vary less than English word counts, so the Chinese
+    // bands sit lower. Ordinary sentences should not read as mechanical.
+    const verdict = script === "zh"
+      ? b < 0.12 ? "high" : b < 0.22 ? "review" : "low"
+      : b < 0.35 ? "high" : b < 0.5 ? "review" : "low";
     signals.push({
       key: "burstiness",
       label: "Sentence-length variation",
@@ -460,9 +474,15 @@ function statisticalSignals(sentences, wordTokens) {
   }
 
   // 2. Lexical diversity (MATTR-50).
-  const d = mattr(wordTokens);
+  const d = mattr(diversityTokens);
   if (d == null) {
-    na("diversity", "Lexical diversity", "Need ≥ 40 words to judge vocabulary spread.");
+    na(
+      "diversity",
+      "Lexical diversity",
+      script === "zh"
+        ? "Need ≥ 40 character pairs to judge vocabulary spread."
+        : "Need ≥ 40 words to judge vocabulary spread.",
+    );
   } else {
     const verdict = d < 0.62 ? "high" : d < 0.7 ? "review" : "low";
     signals.push({
@@ -481,9 +501,15 @@ function statisticalSignals(sentences, wordTokens) {
   }
 
   // 3. Repeated 3-grams.
-  const r = repeatedTrigramRate(wordTokens);
+  const r = repeatedTrigramRate(repetitionTokens);
   if (r == null) {
-    na("repetition", "Phrase repetition", "Need ≥ 60 words to check repeated phrasing.");
+    na(
+      "repetition",
+      "Phrase repetition",
+      script === "zh"
+        ? "Need ≥ 60 characters to check repeated phrasing."
+        : "Need ≥ 60 words to check repeated phrasing.",
+    );
   } else {
     const verdict = r > 0.05 ? "high" : r > 0.02 ? "review" : "low";
     signals.push({
@@ -493,11 +519,17 @@ function statisticalSignals(sentences, wordTokens) {
       value: r,
       display: `${(r * 100).toFixed(1)}%`,
       detail:
-        verdict === "high"
-          ? "Several 3-word sequences repeat. Check whether the repetition is structural, necessary, or accidental."
-          : verdict === "review"
-            ? "Some phrasing repeats."
-            : "Little exact phrase repetition.",
+        script === "zh"
+          ? verdict === "high"
+            ? "Several character sequences repeat. Check whether the repetition is structural, necessary, or accidental."
+            : verdict === "review"
+              ? "Some phrasing repeats."
+              : "Little exact phrase repetition."
+          : verdict === "high"
+            ? "Several 3-word sequences repeat. Check whether the repetition is structural, necessary, or accidental."
+            : verdict === "review"
+              ? "Some phrasing repeats."
+              : "Little exact phrase repetition.",
     });
   }
 
@@ -517,9 +549,14 @@ export function analyze(text, { medium = "essay" } = {}) {
     marks.push(p);
     cover.push({ start: p.start, end: p.end });
   }
+  for (const hit of findTerms(text, ZH_PHRASES)) {
+    if (covered(cover, hit.start, hit.end)) continue;
+    marks.push({ ...hit, cat: "phrase" });
+    cover.push({ start: hit.start, end: hit.end });
+  }
 
   // 2. Structures.
-  for (const s of AI_STRUCTURES) {
+  for (const s of [...AI_STRUCTURES, ...ZH_STRUCTURES]) {
     const hits = collect(s.re, text, "structure");
     if (s.min && hits.length < s.min) continue;
     for (const hit of hits) {
@@ -534,15 +571,27 @@ export function analyze(text, { medium = "essay" } = {}) {
     c.suggestion = COMPLEX[c.text.toLowerCase().replace(/\s+/g, " ")];
     marks.push(c);
   }
+  for (const hit of findTerms(text, Object.keys(ZH_COMPLEX))) {
+    if (covered(cover, hit.start, hit.end)) continue;
+    marks.push({ ...hit, cat: "complex", suggestion: ZH_COMPLEX[hit.text] });
+  }
 
   // 4. AI words (skip inside AI phrases).
   const aiwords = collect(AI_WORDS_RE, text, "aiword", cover);
   const aiwordPos = new Set(aiwords.map((w) => w.start));
   marks.push(...aiwords);
+  for (const hit of findTerms(text, ZH_WORDS)) {
+    if (covered(cover, hit.start, hit.end)) continue;
+    marks.push({ ...hit, cat: "aiword" });
+  }
 
   // 5. Transitions — only when piled up.
   const trans = collect(AI_TRANSITIONS_RE, text, "transition", cover);
   if (trans.length >= TRANSITION_MIN) marks.push(...trans);
+  const zhTrans = findTerms(text, ZH_TRANSITIONS).filter((hit) => !covered(cover, hit.start, hit.end));
+  if (zhTrans.length >= TRANSITION_MIN) {
+    for (const hit of zhTrans) marks.push({ ...hit, cat: "transition" });
+  }
 
   // 6. Adverbs (-ly, excluding stop list + anything already an AI word) + weakeners.
   for (const a of collect(ADVERB_RE, text, "adverb", cover)) {
@@ -551,6 +600,10 @@ export function analyze(text, { medium = "essay" } = {}) {
     marks.push(a);
   }
   marks.push(...collect(WEAKENERS_RE, text, "adverb", cover));
+  for (const hit of findTerms(text, ZH_WEAKENERS)) {
+    if (covered(cover, hit.start, hit.end)) continue;
+    marks.push({ ...hit, cat: "adverb" });
+  }
 
   // 7. Passive voice.
   marks.push(...collect(PASSIVE_RE, text, "passive"));
@@ -560,7 +613,7 @@ export function analyze(text, { medium = "essay" } = {}) {
   let hard = 0,
     veryhard = 0;
   for (const s of sentences) {
-    const { level } = sentenceLevel(s.text);
+    const { level } = hanSentenceLevel(s.text) || sentenceLevel(s.text);
     if (level >= 14) {
       marks.push({ start: s.start, end: s.end, cat: "veryhard" });
       veryhard++;
@@ -571,10 +624,15 @@ export function analyze(text, { medium = "essay" } = {}) {
   }
 
   // ---- Stats ----
+  const profile = inspect(text);
+  const script = profile.script;
   const wordTokens = text.match(/[\p{L}\p{N}'’-]+/gu) || [];
-  const words = wordTokens.length;
+  const words = script === "en" || script === "empty" ? wordTokens.length : profile.measure;
   const sentenceCount = sentences.length || (words ? 1 : 0);
-  const syllables = wordTokens.reduce((n, w) => n + countSyllables(w), 0);
+  const syllableTokens = script === "mixed"
+    ? wordTokens.filter((token) => !/^\p{Script=Han}+$/u.test(token))
+    : wordTokens;
+  const syllables = script === "zh" ? 0 : syllableTokens.reduce((n, w) => n + countSyllables(w), 0);
   const paragraphs = text.split(/\n{2,}/).filter((p) => p.trim()).length;
 
   const counts = {};
@@ -583,16 +641,28 @@ export function analyze(text, { medium = "essay" } = {}) {
 
   const aiTells = counts.phrase + counts.aiword + counts.structure + counts.transition;
 
-  // Flesch–Kincaid grade level for the headline readability number.
+  // English uses Flesch–Kincaid. Chinese sentence length is in characters;
+  // syllable grades treat an unspaced sentence as one word and report it as easy.
   let grade = 0;
-  if (words && sentenceCount) {
-    grade = 0.39 * (words / sentenceCount) + 11.8 * (syllables / words) - 15.59;
+  let gradeLabel = "Good";
+  let avgSentenceChars = 0;
+  if (script === "zh") {
+    const readability = zhReadability(sentences);
+    grade = readability.grade;
+    gradeLabel = readability.gradeLabel;
+    avgSentenceChars = readability.avg;
+  } else if ((script === "mixed" ? syllableTokens.length : words) && sentenceCount) {
+    const gradeWords = script === "mixed" ? syllableTokens.length : words;
+    grade = 0.39 * (gradeWords / sentenceCount) + 11.8 * (syllables / gradeWords) - 15.59;
+    grade = Math.max(0, Math.round(grade));
+    gradeLabel = grade <= 9 ? "Good" : grade <= 12 ? "OK" : "Hard to read";
   }
-  grade = Math.max(0, Math.round(grade));
 
   // Statistical (distributional) signals — the layer that catches AI text with
   // clean vocabulary. Computed document-wide, surfaced separately from marks.
-  const signals = statisticalSignals(sentences, wordTokens);
+  // Chinese diversity and repetition use character n-grams, the same idea as
+  // indexing Chinese without spaces.
+  const signals = statisticalSignals(sentences, wordTokens, script, text);
 
   // Heuristic surface-pattern score (0–100). Statistical observations stay
   // separate: low rhythm or diversity can be appropriate and should not turn
@@ -609,9 +679,13 @@ export function analyze(text, { medium = "essay" } = {}) {
     sentences: sentenceCount,
     paragraphs,
     syllables,
-    readingTimeSec: Math.round((words / 200) * 60),
+    readingTimeSec: readingTimeSec(profile, wordTokens.length),
     grade,
-    gradeLabel: grade <= 9 ? "Good" : grade <= 12 ? "OK" : "Hard to read",
+    gradeLabel,
+    avgSentenceChars,
+    script,
+    hanChars: profile.hanChars,
+    cjkWords: profile.cjkWords,
     counts,
     aiTells,
     signals,

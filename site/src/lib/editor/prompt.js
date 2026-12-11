@@ -1,5 +1,6 @@
 import { analyze, CATEGORIES } from "./patterns.js";
 import { analyzeClarity } from "./clarity.js";
+import { documentSizeLine } from "./zh.js";
 
 function lineContext(text, index) {
   const safeIndex = Math.max(0, Math.min(index ?? 0, text.length));
@@ -71,10 +72,12 @@ export function buildEditingPrompt(text) {
     "- Make the smallest useful changes and return only the revised text.",
     "",
     "Document summary:",
-    `- ${stats.words} words, ${stats.sentences} sentences, ${stats.paragraphs} paragraphs`,
+    `- ${documentSizeLine(stats)}`,
     `- Surface-pattern score: ${stats.score}/100 (${stats.scoreLabel})`,
     `- Flagged patterns: ${stats.aiTells}`,
-    `- Readability grade: ${stats.grade} (${stats.gradeLabel})`,
+    stats.script === "zh"
+      ? `- Readability: ${stats.gradeLabel} (average ${stats.avgSentenceChars} characters per sentence, not an English grade)`
+      : `- Readability grade: ${stats.grade} (${stats.gradeLabel})`,
     "",
     "Line-specific findings:",
   ];

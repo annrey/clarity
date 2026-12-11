@@ -43,3 +43,12 @@ real politeness. Cut service-desk filler, but do not make a sensitive message ar
 This is where Clarity's authorship questions matter most. Look for supplied experience,
 judgment, images, and boundaries. Structural asymmetry should follow importance or events, not a
 rule that “human writing must be messy.”
+
+### Chinese prose
+
+Length is characters (字), not space-separated words. Sentence ends are `。！？` as well as
+`.!?`. Do not insert spaces between characters to make an English checker fire, and do not
+apply syllable grades. Segmentation, when it is used, only measures tokens. Familiar model
+habits include stock openers such as 在当今 and 随着技术的发展, stock closers such as
+综上所述 and 未来可期, the frame 不仅仅是…更是, and stack words such as 赋能, 抓手, and
+闭环. Keep a specific term when it is the author's.

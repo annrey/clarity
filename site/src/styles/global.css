@@ -30,9 +30,11 @@
   --accent-dim: #8a6436;
   --accent-wash: rgba(224, 163, 92, 0.1);
 
-  --font-text: 'Source Serif 4', ui-serif, Georgia, 'Times New Roman', serif;
+  --font-text: 'Source Serif 4', ui-serif, Georgia, 'Times New Roman',
+    'Source Han Serif SC', 'Noto Serif SC', 'Noto Serif CJK SC', 'Songti SC', 'SimSun', serif;
   --font-sans: 'Geist', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto,
-    Helvetica, Arial, sans-serif;
+    Helvetica, Arial, 'PingFang SC', 'Hiragino Sans GB', 'Noto Sans SC',
+    'Noto Sans CJK SC', 'Microsoft YaHei', 'Source Han Sans SC', sans-serif;
   --font-mono: 'Geist Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
 
   /* Measure. 40rem is ~67ch in Source Serif 4 at 19px, measured not guessed. */

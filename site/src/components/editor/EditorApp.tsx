@@ -26,6 +26,7 @@ import { analyze, CATEGORIES } from "@/lib/editor/patterns.js"
 import { analyzeClarity } from "@/lib/editor/clarity.js"
 import { buildEditingPrompt } from "@/lib/editor/prompt.js"
 import { clearDraft, loadDraft, saveDraft } from "@/lib/editor/draft.js"
+import { ZH_SAMPLE } from "@/lib/editor/zh.js"
 import { cn } from "@/lib/utils"
 
 const SAMPLE = `In today's fast-paced world, artificial intelligence stands as a testament to human ingenuity, marking a pivotal moment in the evolution of technology. Honestly, it's not just a tool - it's a revolution.
@@ -138,6 +139,60 @@ function formatTime(seconds: number) {
   const minutes = Math.floor(seconds / 60)
   const remainder = seconds % 60
   return remainder ? `${minutes}m ${remainder}s` : `${minutes}m`
+}
+
+type ScriptName = "empty" | "en" | "zh" | "mixed"
+
+function asScript(value: unknown): ScriptName {
+  if (value === "zh" || value === "mixed" || value === "en" || value === "empty") return value
+  return "en"
+}
+
+function documentChrome(script: ScriptName, stats: {
+  words: number
+  sentences: number
+  paragraphs: number
+  hanChars?: number
+  cjkWords?: number
+  readingTimeSec: number
+  grade: number
+  gradeLabel: string
+  avgSentenceChars?: number
+}) {
+  const english = {
+    toolbar: `${stats.words} words`,
+    lang: "en" as const,
+    cells: [
+      [stats.words, "Words"],
+      [stats.sentences, "Sentences"],
+      [stats.paragraphs, "Paragraphs"],
+      [formatTime(stats.readingTimeSec), "Read time"],
+    ] as const,
+    readability: { value: stats.grade, label: "Readability grade", detail: stats.gradeLabel },
+  }
+  switch (script) {
+    case "zh":
+      return {
+        toolbar: `${stats.hanChars ?? 0} 字`,
+        lang: "zh-Hans" as const,
+        cells: [
+          [stats.hanChars ?? 0, "字"],
+          [stats.sentences, "句"],
+          [stats.paragraphs, "段"],
+          [formatTime(stats.readingTimeSec), "阅读"],
+        ] as const,
+        readability: { value: stats.avgSentenceChars ?? 0, label: "字/句", detail: stats.gradeLabel },
+      }
+    case "mixed":
+      return { ...english, toolbar: `${stats.words} words · ${stats.hanChars ?? 0} 字` }
+    case "en":
+    case "empty":
+      return english
+    default: {
+      const unknown: never = script
+      throw new Error(`Unknown script: ${String(unknown)}`)
+    }
+  }
 }
 
 async function writeClipboard(value: string) {
@@ -289,6 +344,7 @@ export default function EditorApp() {
   }
 
   const { stats } = analysis
+  const chrome = documentChrome(asScript(stats.script), stats)
   const counts = stats.counts as Record<string, number>
   const scoreTone = stats.score < 10 ? "score-good" : stats.score < 30 ? "score-review" : "score-issue"
   const claritySummary = clarity.summary.issues
@@ -332,14 +388,13 @@ export default function EditorApp() {
                 </Card>
                 <div className="stat-grid">
                   <StatCard value={stats.aiTells} label="Flagged patterns" />
-                  <StatCard value={stats.grade} label="Readability grade" detail={stats.gradeLabel} />
+                  <StatCard value={chrome.readability.value} label={chrome.readability.label} detail={chrome.readability.detail} />
                 </div>
                 <Card size="sm" className="document-card">
                   <CardContent className="document-stats px-3">
-                    <div><strong>{stats.words}</strong><span>Words</span></div>
-                    <div><strong>{stats.sentences}</strong><span>Sentences</span></div>
-                    <div><strong>{stats.paragraphs}</strong><span>Paragraphs</span></div>
-                    <div><strong>{formatTime(stats.readingTimeSec)}</strong><span>Read time</span></div>
+                    {chrome.cells.map(([value, label]) => (
+                      <div key={label}><strong>{value}</strong><span>{label}</span></div>
+                    ))}
                   </CardContent>
                 </Card>
                 <div className="overview-help">
@@ -356,10 +411,10 @@ export default function EditorApp() {
                 <div>
                   <span className="save-state"><Check /> Saved locally</span>
                 </div>
-                <span className="document-count">{stats.words} words</span>
+                <span className="document-count">{chrome.toolbar}</span>
               </div>
               <Separator />
-              <div className="highlight-wrap">
+              <div className="highlight-wrap" lang={chrome.lang}>
                 <div ref={backdropRef} className="highlight-backdrop" aria-hidden="true">
                   {segments.map((segment, index) =>
                     segment.sentenceCat || segment.wordCat ? (
@@ -385,7 +440,7 @@ export default function EditorApp() {
                   onScroll={syncScroll}
                   spellCheck={false}
                   aria-label="Writing editor"
-                  placeholder="Paste or write your text here..."
+                  placeholder="Paste or write your text here. 中文按字数统计，并在。！？处分句。"
                 />
               </div>
             </div>
@@ -394,6 +449,9 @@ export default function EditorApp() {
               <div className="action-group">
                 <Button variant="ghost" size="sm" onClick={() => replaceText(SAMPLE)}>
                   <RotateCcw data-icon="inline-start" /> Load example
+                </Button>
+                <Button variant="ghost" size="sm" onClick={() => replaceText(ZH_SAMPLE)}>
+                  中文示例
                 </Button>
                 <Button variant="ghost" size="sm" onClick={() => replaceText("", true)}>
                   <Trash2 data-icon="inline-start" /> Clear

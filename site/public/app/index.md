@@ -9,7 +9,8 @@ It provides:
 - broader Clarity prompts about reader intent, source fidelity, supported claims, openings, paragraph development, endings, and voice;
 - descriptive signals that never change the surface-pattern score;
 - a copyable agent prompt with line-specific findings;
-- local draft persistence on the current device.
+- local draft persistence on the current device;
+- Chinese drafts counted in characters (字), segmented for rhythm and repetition, and split into sentences on 。！？. English syllable grades are not applied to Chinese.
 
 The editor is a writing aid, not an authorship detector or fact verifier. A finding is a prompt for editorial judgment, not proof that AI wrote the text.
 

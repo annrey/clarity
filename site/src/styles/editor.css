@@ -22,8 +22,8 @@
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
-  --font-sans: "Geist", Arial, sans-serif;
-  --font-mono: "Geist Mono", "SFMono-Regular", Consolas, monospace;
+  --font-sans: "Geist", Arial, "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Noto Sans CJK SC", "Source Han Sans SC", "Microsoft YaHei", sans-serif;
+  --font-mono: "Geist Mono", "SFMono-Regular", Consolas, "PingFang SC", "Noto Sans SC", "Microsoft YaHei", monospace;
   --radius-sm: calc(var(--radius) - 2px);
   --radius-md: var(--radius);
   --radius-lg: calc(var(--radius) + 2px);
@@ -257,6 +257,8 @@ button, a { -webkit-tap-highlight-color: transparent; }
   tab-size: 4;
   white-space: pre-wrap;
 }
+.highlight-wrap:lang(zh-Hans) .highlight-backdrop,
+.highlight-wrap:lang(zh-Hans) .editor-input { letter-spacing: 0; }
 .highlight-backdrop { z-index: 1; overflow: hidden; color: transparent; pointer-events: none; }
 .editor-input {
   z-index: 2;
